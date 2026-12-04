@@ -1,0 +1,8 @@
+[application]
+name = "scuttle"
+default_platform = "desktop"
+asset_dir = "assets"
+
+[bundle]
+identifier = "io.scuttle.app"
+publisher = "Scuttle"

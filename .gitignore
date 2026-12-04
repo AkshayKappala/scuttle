@@ -1,0 +1,23 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+*.pdb
+
+# Dioxus / WebView2 dev artifacts
+/dist/
+/*.WebView2/
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
