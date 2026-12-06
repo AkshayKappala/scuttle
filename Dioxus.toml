@@ -6,3 +6,4 @@ asset_dir = "assets"
 [bundle]
 identifier = "io.scuttle.app"
 publisher = "Scuttle"
+icon = ["assets/icon.ico"]

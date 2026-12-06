@@ -6,8 +6,23 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=assets/icon.png");
+    println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
+    println!("cargo:rerun-if-env-changed=RUSTFLAGS");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let out_str = out_dir.to_string_lossy();
+    let profile = env::var("PROFILE").unwrap_or_default();
+
+    // Dioxus CLI (`dx serve` / `dx build`) uses `desktop-dev` / `desktop-release` profiles
+    // and already links its own `.winres/resource.lib`; linking a second `.res` causes LNK1123.
+    if profile.starts_with("desktop-")
+        || out_str.contains("desktop-dev")
+        || out_str.contains("desktop-release")
+    {
         return;
     }
 
@@ -17,7 +32,6 @@ fn main() {
         return;
     }
 
-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let rc_path = out_dir.join("scuttle_icon.rc");
     let res_path = out_dir.join("scuttle_icon.res");
 
