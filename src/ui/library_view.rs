@@ -24,7 +24,7 @@ pub fn LibraryView(mut ctx: AppCtx) -> Element {
                 div {
                     div { class: "page-title", "Library" }
                     div { class: "page-subtitle",
-                        "Content-addressed FileStore archives (xxh3_64 deduplicated)."
+                        "All downloaded and imported mod archives."
                     }
                 }
             }
@@ -40,7 +40,7 @@ pub fn LibraryView(mut ctx: AppCtx) -> Element {
                             strip_wrapper.set(!cur);
                         }
                     }
-                    "Smart-unwrap root folder"
+                    "Auto-unwrap top folder"
                 }
 
                 button {
@@ -102,7 +102,7 @@ pub fn LibraryView(mut ctx: AppCtx) -> Element {
                             } else {
                                 ctx.show_toast(
                                     ToastKind::Success,
-                                    format!("Imported {ok_count} archive(s) into FileStore."),
+                                    format!("Imported {ok_count} archive(s) into Library."),
                                 );
                             }
                         });
@@ -117,7 +117,7 @@ pub fn LibraryView(mut ctx: AppCtx) -> Element {
             div { class: "card",
                 div { class: "empty-state",
                     h3 { "Your library is empty" }
-                    p { "Click 'Import Mod Archive' above or download via Nexus Mods nxm:// links." }
+                    p { "Click 'Import Mod Archive' above or use 'Mod Manager Download' on Nexus Mods." }
                 }
             }
         } else {

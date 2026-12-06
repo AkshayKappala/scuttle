@@ -619,3 +619,25 @@ fn loadout_drag_move_entry_to_index_reorders_and_normalizes() {
     // Dropping onto same index is a no-op
     assert!(!loadout.move_entry_to_index("b", 1));
 }
+
+#[test]
+fn storage_persists_separate_config_json_and_state_json() {
+    let temp = TempDir::new().unwrap();
+    let data_dir = temp.path().join("local");
+    let config_path = temp.path().join("roaming").join("config.json");
+
+    let storage = AppStorage::open_at_with_config(data_dir.clone(), config_path.clone()).unwrap();
+    let mut db = storage.load_db().unwrap();
+    db.config.nexus_api_key = Some("test_key_123".into());
+    db.config.prefer_hardlinks = false;
+    storage.save_db(&db).unwrap();
+
+    assert!(config_path.is_file());
+    assert!(data_dir.join("state.json").is_file());
+
+    // Even if a fresh storage instance opens with the same paths, config is loaded from config.json
+    let storage2 = AppStorage::open_at_with_config(data_dir, config_path).unwrap();
+    let reloaded = storage2.load_db().unwrap();
+    assert_eq!(reloaded.config.nexus_api_key.as_deref(), Some("test_key_123"));
+    assert!(!reloaded.config.prefer_hardlinks);
+}

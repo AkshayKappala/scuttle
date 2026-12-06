@@ -99,8 +99,9 @@ cargo build --release
 
 ## Local Data & Privacy
 
-Scuttle stores all runtime state locally under `%LOCALAPPDATA%\Scuttle\`:
-- `db.json` — managed games, loadouts, preferences, and optional personal Nexus API key (never committed to git)
-- `file_store/` — deduplicated `xxh3_64` content blobs
-- `downloads/` — downloaded mod archives
-- `nxm_inbox/` — single-instance `nxm://` handoff queue
+Scuttle stores all runtime state locally using standard Windows AppData directories (never committed to git):
+- `%APPDATA%\Scuttle\config.json` — user preferences, deployment defaults, and optional personal Nexus API key
+- `%LOCALAPPDATA%\Scuttle\state.json` — managed games, library metadata, and loadouts
+- `%LOCALAPPDATA%\Scuttle\filestore\` — deduplicated `xxh3_64` content blobs
+- `%LOCALAPPDATA%\Scuttle\downloads\` — downloaded mod archives
+- `%LOCALAPPDATA%\Scuttle\nxm_inbox\` — single-instance `nxm://` handoff queue

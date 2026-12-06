@@ -455,8 +455,37 @@ html, body {
 .subnav-footer {
     display: flex;
     flex-direction: column;
+    gap: 12px;
+    padding-top: 12px;
+}
+
+.subnav-profiles {
+    display: flex;
+    flex-direction: column;
     gap: 8px;
     padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+
+.subnav-profiles-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px;
+}
+
+.subnav-profiles-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.subnav-profile-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
 
 .btn-play {

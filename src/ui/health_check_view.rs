@@ -367,7 +367,7 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
                         } else {
                             if !rep.missing_vanilla.is_empty() {
                                 div { class: "field",
-                                    span { class: "field-label", "Missing vanilla files ({rep.missing_vanilla.len()})" }
+                                    span { class: "field-label", "Missing game files ({rep.missing_vanilla.len()})" }
                                     div { class: "file-list-box",
                                         for p in rep.missing_vanilla.iter().take(50) { div { "{p}" } }
                                     }
@@ -375,7 +375,7 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
                             }
                             if !rep.modified_vanilla.is_empty() {
                                 div { class: "field",
-                                    span { class: "field-label", "Externally modified vanilla files ({rep.modified_vanilla.len()})" }
+                                    span { class: "field-label", "Changed game files ({rep.modified_vanilla.len()})" }
                                     div { class: "file-list-box",
                                         for p in rep.modified_vanilla.iter().take(50) { div { "{p}" } }
                                     }
@@ -383,7 +383,7 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
                             }
                             if !rep.modified_mod_files.is_empty() {
                                 div { class: "field",
-                                    span { class: "field-label", "Modified or missing mod files ({rep.modified_mod_files.len()})" }
+                                    span { class: "field-label", "Changed or missing mod files ({rep.modified_mod_files.len()})" }
                                     div { class: "file-list-box",
                                         for p in rep.modified_mod_files.iter().take(50) { div { "{p}" } }
                                     }
@@ -391,7 +391,7 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
                             }
                             if !rep.unmanaged_extra.is_empty() {
                                 div { class: "field",
-                                    span { class: "field-label", "Unmanaged extra files ({rep.unmanaged_extra.len()})" }
+                                    span { class: "field-label", "Extra files in folder ({rep.unmanaged_extra.len()})" }
                                     div { class: "file-list-box",
                                         for p in rep.unmanaged_extra.iter().take(50) { div { "{p}" } }
                                     }
@@ -400,7 +400,7 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
                         }
                     } else {
                         div { style: "font-size: 12.5px; color: var(--text-secondary);",
-                            "Compare {game.root_path.display()} against your captured vanilla baseline and deployed mod manifest."
+                            "Scan {game.root_path.display()} for missing, changed, or extra files."
                         }
                     }
                 }

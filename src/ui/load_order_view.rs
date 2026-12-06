@@ -110,7 +110,7 @@ pub fn LoadOrderView(mut ctx: AppCtx) -> Element {
                     div {
                         div { class: "page-title", "Load order" }
                         div { class: "page-subtitle",
-                            "Drag rows to reorder — #1 at top loads first (frameworks & dependencies); mods lower in the list load later and override conflicts. Virtual tree: {resolved_files.len()} files."
+                            "Drag rows to reorder — #1 at top loads first; mods lower in the list load later and win overlaps. {resolved_files.len()} active mod files."
                         }
                     }
                 }
@@ -122,9 +122,9 @@ pub fn LoadOrderView(mut ctx: AppCtx) -> Element {
                     }
                 }
                 if conflicts.is_empty() {
-                    span { class: "pill pill-green", "0 Conflicts" }
+                    span { class: "pill pill-green", "0 Overlaps" }
                 } else {
-                    span { class: "pill pill-amber", "{conflicts.len()} Contested Paths" }
+                    span { class: "pill pill-amber", "{conflicts.len()} File Overlaps" }
                 }
             }
         }
@@ -343,22 +343,22 @@ pub fn LoadOrderView(mut ctx: AppCtx) -> Element {
             }
         }
 
-        // Contested Files Resolution Table
+        // File Overlaps Resolution Table
         if !conflicts.is_empty() {
             div { class: "card",
                 div { class: "card-header",
                     div {
-                        div { class: "card-title", "File Conflicts ({conflicts.len()})" }
-                        div { class: "card-subtitle", "Case-insensitive Windows path collisions. Promote any overridden mod to make it win." }
+                        div { class: "card-title", "File Overlaps ({conflicts.len()})" }
+                        div { class: "card-subtitle", "Multiple mods change the same file. Click any overridden mod to move it to the bottom so it wins." }
                     }
                 }
                 div { class: "table-wrap",
                     table {
                         thead {
                             tr {
-                                th { "Target Path" }
-                                th { "Winning Mod" }
-                                th { "Overridden Mods" }
+                                th { "File" }
+                                th { "Winner" }
+                                th { "Overridden" }
                             }
                         }
                         tbody {

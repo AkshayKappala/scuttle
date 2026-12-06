@@ -26,6 +26,7 @@ pub fn SettingsView(mut ctx: AppCtx) -> Element {
     let storage = ctx.storage.read().clone();
     let (blob_count, blob_bytes) = storage.file_store.stats();
     let data_dir_str = storage.root_dir.display().to_string();
+    let config_path_str = storage.config_path.display().to_string();
 
     rsx! {
         div { class: "centered-page",
@@ -36,7 +37,7 @@ pub fn SettingsView(mut ctx: AppCtx) -> Element {
                     }
                     div {
                         div { class: "page-title", "Settings" }
-                        div { class: "page-subtitle", "Nexus Mods integration, Windows nxm:// handler, deployment defaults, and storage." }
+                        div { class: "page-subtitle", "Nexus Mods account, browser downloads, install defaults, and storage." }
                     }
                 }
             }
@@ -120,27 +121,19 @@ pub fn SettingsView(mut ctx: AppCtx) -> Element {
                 }
             }
 
-            // 2. Windows nxm:// Protocol Handler
+            // 2. Nexus Mods Browser Links
             div { class: "setting-card",
                 div { class: "card-header",
                     div {
-                        div { class: "setting-label", "Windows nxm:// Protocol Handler" }
+                        div { class: "setting-label", "Nexus Mods Browser Links" }
                         div { class: "setting-help",
-                            "Registers HKCU\\Software\\Classes\\nxm (no admin required) so 'Mod Manager Download' links open straight into Scuttle."
+                            "Lets 'Mod Manager Download' buttons in your browser open directly in Scuttle."
                         }
                     }
                     if *nxm_registered.read() {
-                        span { class: "pill pill-green", "Registered" }
+                        span { class: "pill pill-green", "Enabled" }
                     } else {
-                        span { class: "pill pill-amber", "Not Registered" }
-                    }
-                }
-
-                if let Some(cmd) = current_cmd.read().as_ref() {
-                    div {
-                        class: "mono",
-                        style: "color: var(--text-muted); font-size: 11.5px; word-break: break-all;",
-                        "Current handler: {cmd}"
+                        span { class: "pill pill-amber", "Not Enabled" }
                     }
                 }
 
@@ -156,19 +149,19 @@ pub fn SettingsView(mut ctx: AppCtx) -> Element {
                                     current_cmd.set(current_nxm_handler_command());
                                     ctx.show_toast(
                                         ToastKind::Success,
-                                        "Registered Scuttle as your Windows nxm:// protocol handler.",
+                                        "Browser download links are now enabled for Scuttle.",
                                     );
                                 }
                                 Err(e) => {
                                     ctx.show_toast(
                                         ToastKind::Error,
-                                        format!("Failed to register nxm:// handler: {e}"),
+                                        format!("Failed to enable browser links: {e}"),
                                     );
                                 }
                             }
                         },
                         TablerIcon { icon: Icon::PlugConnected, size: 14 }
-                        "Register nxm:// Handler"
+                        "Enable Browser Links"
                     }
                     button {
                         class: "btn btn-danger btn-sm",
@@ -177,21 +170,21 @@ pub fn SettingsView(mut ctx: AppCtx) -> Element {
                                 Ok(()) => {
                                     nxm_registered.set(is_nxm_registered_for_current_exe());
                                     current_cmd.set(current_nxm_handler_command());
-                                    ctx.show_toast(ToastKind::Info, "Unregistered nxm:// protocol handler.");
+                                    ctx.show_toast(ToastKind::Info, "Disabled browser download links.");
                                 }
                                 Err(e) => {
-                                    ctx.show_toast(ToastKind::Error, format!("Failed to unregister: {e}"));
+                                    ctx.show_toast(ToastKind::Error, format!("Failed to disable: {e}"));
                                 }
                             }
                         },
-                        "Unregister"
+                        "Disable"
                     }
                 }
             }
 
-            // 3. Deployment Strategy
+            // 3. Install Mode
             div { class: "setting-card",
-                div { class: "setting-label", "Deployment Strategy" }
+                div { class: "setting-label", "Install Mode" }
                 label { class: "row", style: "cursor: pointer; margin-top: 2px;",
                     input {
                         r#type: "checkbox",
@@ -203,25 +196,25 @@ pub fn SettingsView(mut ctx: AppCtx) -> Element {
                                 db.config.prefer_hardlinks = !db.config.prefer_hardlinks;
                             }
                             ctx.save_db();
-                            ctx.show_toast(ToastKind::Info, "Updated deployment strategy preference.");
+                            ctx.show_toast(ToastKind::Info, "Updated install mode.");
                         }
                     }
                     div {
-                        div { style: "font-weight: 600;", "Prefer NTFS Hardlinks with automatic Copy fallback (Recommended)" }
+                        div { style: "font-weight: 600;", "Space-Saving Links (Recommended)" }
                         div { class: "setting-help",
-                            "Zero extra disk space and instant deployment when FileStore and game share a drive. Automatically falls back to copy across drives."
+                            "Installs mods without duplicating files when possible. Automatically copies files if needed."
                         }
                     }
                 }
             }
 
-            // 4. Content-Addressed FileStore & Data Directory
+            // 4. Storage & Data
             div { class: "setting-card",
                 div { class: "card-header",
                     div {
-                        div { class: "setting-label", "Content-Addressed FileStore & Data Directory" }
+                        div { class: "setting-label", "Storage & Data" }
                         div { class: "setting-help",
-                            "All imported mod assets and backed-up vanilla files are stored once by xxh3_64 digest."
+                            "Where your settings, downloaded mods, and game backups are saved."
                         }
                     }
                     button {
@@ -234,15 +227,19 @@ pub fn SettingsView(mut ctx: AppCtx) -> Element {
                     }
                 }
 
-                div { class: "grid-2", style: "margin-top: 4px;",
-                    div { class: "field",
-                        span { class: "field-label", "Storage Directory" }
-                        div { class: "mono", "{data_dir_str}" }
+                div { class: "grid-2", style: "margin-top: 6px; gap: 14px 20px;",
+                    div { class: "field", style: "min-width: 0;",
+                        span { class: "field-label", "App Data" }
+                        div { class: "mono", style: "word-break: break-all;", "{data_dir_str}" }
                     }
-                    div { class: "field",
-                        span { class: "field-label", "Deduplicated Blobs" }
-                        div { "{blob_count} immutable blobs · {format_bytes(blob_bytes)}" }
+                    div { class: "field", style: "min-width: 0;",
+                        span { class: "field-label", "Settings File" }
+                        div { class: "mono", style: "word-break: break-all;", "{config_path_str}" }
                     }
+                }
+                div { class: "field", style: "margin-top: 8px;",
+                    span { class: "field-label", "Saved Mod Files" }
+                    div { "{blob_count} files · {format_bytes(blob_bytes)}" }
                 }
             }
 
@@ -252,7 +249,7 @@ pub fn SettingsView(mut ctx: AppCtx) -> Element {
                     div {
                         div { class: "setting-label", "About Scuttle" }
                         div { class: "setting-help",
-                            "Minimal Windows mod manager written in Rust + Dioxus, inspired by NexusMods.App's Loadout, Synchronizer, DiskState, and FileStore architecture."
+                            "A fast, minimal Windows mod manager built with Rust and Dioxus."
                         }
                     }
                     span { class: "pill", "v{env!(\"CARGO_PKG_VERSION\")}" }

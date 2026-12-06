@@ -12,15 +12,17 @@ pub mod state;
 
 use crate::dependencies::{find_dependency_order_warnings, resolve_loadout_dependencies};
 use crate::discovery::{launch_game, resolve_game_icon};
-use crate::models::{SyncActionKind, SyncPlan};
+use crate::models::{Loadout, SyncActionKind, SyncPlan};
 use crate::nexus::nxm::{
     drain_nxm_inbox, is_nxm_registered_for_current_exe, register_nxm_protocol,
 };
 use crate::store::AppStorage;
 use crate::synchronizer::{apply_sync, plan_sync, resolve_loadout_files};
+use chrono::Utc;
 use dioxus::desktop::window;
 use dioxus::prelude::*;
 use downloads_view::DownloadsView;
+use dropdown::{Dropdown, DropdownOption};
 use game_settings_view::GameSettingsView;
 use games_view::GamesView;
 use health_check_view::HealthCheckView;
@@ -80,6 +82,8 @@ pub fn App() -> Element {
         }
     });
     let mut show_notif_center = use_signal(|| false);
+    let mut show_new_profile = use_signal(|| false);
+    let mut new_profile_name = use_signal(String::new);
     let sync_preview = use_signal(|| None);
     let integrity_report = use_signal(|| None);
     let download_jobs = use_signal(Vec::new);
@@ -533,6 +537,19 @@ pub fn App() -> Element {
                         } else if let Some(ref game) = current_game {
                             {
                                 let game_play = game.clone();
+                                let game_id_prof = game.id.clone();
+                                let game_id_new = game.id.clone();
+                                let game_loadouts: Vec<Loadout> = db_snap
+                                    .loadouts
+                                    .iter()
+                                    .filter(|l| l.game_id == game.id)
+                                    .cloned()
+                                    .collect();
+                                let active_lid = current_loadout
+                                    .as_ref()
+                                    .map(|l| l.id.clone())
+                                    .or_else(|| game_loadouts.first().map(|l| l.id.clone()))
+                                    .unwrap_or_default();
                                 rsx! {
                                     nav { class: "subnav-list",
                                         button {
@@ -586,8 +603,85 @@ pub fn App() -> Element {
                                         }
                                     }
 
-                                    // Bottom Play Button
+                                    // Bottom Profiles Switcher & Play Button
                                     div { class: "subnav-footer",
+                                        div { class: "subnav-profiles",
+                                            div { class: "subnav-profiles-header",
+                                                span { class: "subnav-profiles-label", "Profiles" }
+                                                button {
+                                                    class: "btn btn-icon btn-sm",
+                                                    title: "Create a new profile",
+                                                    onclick: move |_| {
+                                                        let cur = *show_new_profile.read();
+                                                        show_new_profile.set(!cur);
+                                                    },
+                                                    if *show_new_profile.read() {
+                                                        TablerIcon { icon: Icon::X, size: 13 }
+                                                    } else {
+                                                        TablerIcon { icon: Icon::Plus, size: 13 }
+                                                    }
+                                                }
+                                            }
+                                            if *show_new_profile.read() {
+                                                div { class: "subnav-profile-form",
+                                                    input {
+                                                        class: "text-input",
+                                                        placeholder: "Profile name...",
+                                                        value: "{new_profile_name}",
+                                                        oninput: move |evt| new_profile_name.set(evt.value()),
+                                                    }
+                                                    button {
+                                                        class: "btn btn-primary btn-sm",
+                                                        style: "width: 100%;",
+                                                        onclick: move |_| {
+                                                            let name = new_profile_name.read().trim().to_string();
+                                                            if name.is_empty() {
+                                                                ctx.show_toast(ToastKind::Error, "Enter a profile name.");
+                                                                return;
+                                                            }
+                                                            let new_id = uuid::Uuid::new_v4().to_string();
+                                                            let gid = game_id_new.clone();
+                                                            {
+                                                                let mut db = ctx.db.write();
+                                                                db.loadouts.push(Loadout {
+                                                                    id: new_id.clone(),
+                                                                    game_id: gid.clone(),
+                                                                    name: name.clone(),
+                                                                    entries: Vec::new(),
+                                                                    created_at: Utc::now(),
+                                                                    updated_at: Utc::now(),
+                                                                });
+                                                                if let Some(g) = db.games.iter_mut().find(|g| g.id == gid) {
+                                                                    g.active_loadout_id = Some(new_id);
+                                                                }
+                                                            }
+                                                            new_profile_name.set(String::new());
+                                                            show_new_profile.set(false);
+                                                            ctx.save_db();
+                                                            ctx.show_toast(ToastKind::Success, format!("Created profile '{}'", name));
+                                                        },
+                                                        "Create Profile"
+                                                    }
+                                                }
+                                            }
+                                            Dropdown {
+                                                value: active_lid,
+                                                style: "width: 100%;".to_string(),
+                                                options: game_loadouts
+                                                    .iter()
+                                                    .map(|l| DropdownOption::new(l.id.clone(), format!("{} ({})", l.name, l.entries.len())))
+                                                    .collect(),
+                                                on_change: move |new_lid| {
+                                                    {
+                                                        let mut db = ctx.db.write();
+                                                        if let Some(g) = db.games.iter_mut().find(|g| g.id == game_id_prof) {
+                                                            g.active_loadout_id = Some(new_lid);
+                                                        }
+                                                    }
+                                                    ctx.save_db();
+                                                },
+                                            }
+                                        }
                                         button {
                                             class: "btn-play",
                                             onclick: move |_| {

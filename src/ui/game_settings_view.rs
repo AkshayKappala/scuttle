@@ -93,7 +93,7 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
 
             // Mod Target Subpath Card (mirrors Screenshot #3 staging folder card)
             div { class: "setting-card",
-                div { class: "setting-label", "Mod Target Subpath ({game.name})" }
+                div { class: "setting-label", "Mods Folder ({game.name})" }
                 div { class: "row",
                     input {
                         class: "text-input mono",
@@ -113,7 +113,7 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
                                 }
                             }
                             ctx.save_db();
-                            ctx.show_toast(ToastKind::Success, "Updated mod target subpath.");
+                            ctx.show_toast(ToastKind::Success, "Updated mods folder.");
                         },
                         "Apply"
                     }
@@ -131,9 +131,9 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
                 }
             }
 
-            // Deployment Method Card (exact match to Screenshot #3!)
+            // Install Method Card
             div { class: "setting-card",
-                div { class: "setting-label", "Deployment method" }
+                div { class: "setting-label", "Install Method" }
                 div { class: "row",
                     Dropdown {
                         value: deploy_mode.read().clone(),
@@ -141,9 +141,9 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
                         options: vec![
                             DropdownOption::new(
                                 "hardlink",
-                                "Hardlink Deployment (with automatic Copy fallback)",
+                                "Space-Saving Links (Recommended)",
                             ),
-                            DropdownOption::new("copy", "Copy Deployment"),
+                            DropdownOption::new("copy", "Copy Files"),
                         ],
                         on_change: move |val| deploy_mode.set(val),
                     }
@@ -153,22 +153,22 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
                             let prefer = *deploy_mode.read() == "hardlink";
                             ctx.db.write().config.prefer_hardlinks = prefer;
                             ctx.save_db();
-                            ctx.show_toast(ToastKind::Success, "Updated deployment method.");
+                            ctx.show_toast(ToastKind::Success, "Updated install method.");
                         },
                         "Apply"
                     }
                 }
                 div { class: "setting-help",
-                    "Uses NTFS hard links to deploy mod files to the game directory with zero extra disk space and automatic copy fallback across drives."
+                    "Links mod files into your game folder without using extra disk space, or copies them if needed."
                 }
             }
 
-            // Nexus Domain & Steam Cover Artwork Card
+            // Game Identifiers Card
             div { class: "setting-card",
-                div { class: "setting-label", "Nexus Mods Domain & Cover Artwork" }
+                div { class: "setting-label", "Game Identifiers & Cover Art" }
                 div { class: "grid-2",
                     div { class: "field",
-                        span { class: "field-label", "Nexus Game Domain" }
+                        span { class: "field-label", "Nexus Mods Game Name" }
                         input {
                             class: "text-input mono",
                             placeholder: "e.g., cyberpunk2077, witcher3",
@@ -177,7 +177,7 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
                         }
                     }
                     div { class: "field",
-                        span { class: "field-label", "Steam AppID (for cover thumbnail & Play)" }
+                        span { class: "field-label", "Steam App ID (cover art & Play)" }
                         input {
                             class: "text-input mono",
                             placeholder: "e.g., 1091500",
@@ -210,11 +210,11 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
                 }
             }
 
-            // Vanilla Baseline & Danger Zone Card
+            // Game Backup & Reset Card
             div { class: "setting-card",
-                div { class: "setting-label", "Vanilla Baseline & Game Maintenance" }
+                div { class: "setting-label", "Game Backup & Reset" }
                 div { class: "setting-help",
-                    "Vanilla snapshot: {vanilla_count} files · Currently deployed mod files: {deployed_count}."
+                    "Original backup: {vanilla_count} files · Active mod files: {deployed_count}."
                 }
                 div { class: "row-wrap", style: "margin-top: 4px;",
                     button {
@@ -236,20 +236,20 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
                                     ctx.show_toast(
                                         ToastKind::Success,
                                         format!(
-                                            "Restored vanilla! Removed {} mod file(s) and restored {} vanilla file(s).",
+                                            "Game reset! Removed {} mod file(s) and restored {} original file(s).",
                                             sum.removed_files, sum.restored_vanilla_files
                                         ),
                                     );
                                 }
-                                Err(e) => ctx.show_toast(ToastKind::Error, format!("Restore failed: {e}")),
+                                Err(e) => ctx.show_toast(ToastKind::Error, format!("Reset failed: {e}")),
                             }
                         },
-                        "Restore Vanilla"
+                        "Reset to Original"
                     }
                     button {
                         class: "btn btn-sm",
                         disabled: deployed_count > 0,
-                        title: "Restore vanilla before recapturing baseline",
+                        title: "Reset game to original before updating backup",
                         onclick: move |_| {
                             let res = {
                                 let mut db = ctx.db.write();

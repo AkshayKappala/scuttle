@@ -1,7 +1,7 @@
 use crate::archive::{import_archive, ImportOptions};
 use crate::dependencies::resolve_loadout_dependencies;
 use crate::discovery::find_preset_by_id;
-use crate::models::{Loadout, LoadoutEntry};
+use crate::models::LoadoutEntry;
 use crate::synchronizer::resolve_loadout_files;
 use crate::ui::dropdown::{Dropdown, DropdownOption};
 use crate::ui::icons::{Icon, TablerIcon};
@@ -14,8 +14,6 @@ use std::collections::{HashMap, HashSet};
 pub fn ModsView(mut ctx: AppCtx) -> Element {
     let mut search_query = use_signal(String::new);
     let mut status_filter = use_signal(|| "all".to_string());
-    let mut new_profile_name = use_signal(String::new);
-    let mut show_new_profile = use_signal(|| false);
     let mut importing = use_signal(|| false);
 
     let Some(game) = ctx.current_game() else {
@@ -30,12 +28,6 @@ pub fn ModsView(mut ctx: AppCtx) -> Element {
     };
 
     let db_snap = ctx.db.read().clone();
-    let game_loadouts: Vec<Loadout> = db_snap
-        .loadouts
-        .iter()
-        .filter(|l| l.game_id == game.id)
-        .cloned()
-        .collect();
 
     let Some(active_loadout) = ctx.current_loadout() else {
         return rsx! {
@@ -100,7 +92,6 @@ pub fn ModsView(mut ctx: AppCtx) -> Element {
         .collect();
 
     let active_loadout_id = active_loadout.id.clone();
-    let game_id = game.id.clone();
     let nexus_browse_url = match &game.nexus_domain {
         Some(dom) if !dom.is_empty() => format!("https://www.nexusmods.com/{dom}/mods/"),
         _ => "https://www.nexusmods.com/".to_string(),
@@ -120,33 +111,6 @@ pub fn ModsView(mut ctx: AppCtx) -> Element {
             }
 
             div { class: "row-wrap",
-                Dropdown {
-                    value: active_loadout.id.clone(),
-                    style: "width: 190px;".to_string(),
-                    options: game_loadouts
-                        .iter()
-                        .map(|l| DropdownOption::new(l.id.clone(), format!("{} ({})", l.name, l.entries.len())))
-                        .collect(),
-                    on_change: move |new_lid| {
-                        {
-                            let mut db = ctx.db.write();
-                            if let Some(g) = db.games.iter_mut().find(|g| g.id == game_id) {
-                                g.active_loadout_id = Some(new_lid);
-                            }
-                        }
-                        ctx.save_db();
-                    },
-                }
-                button {
-                    class: "btn btn-sm",
-                    title: "Create a new loadout profile",
-                    onclick: move |_| {
-                        let cur = *show_new_profile.read();
-                        show_new_profile.set(!cur);
-                    },
-                    TablerIcon { icon: Icon::Plus, size: 14 }
-                    "Profile"
-                }
                 button {
                     class: "btn btn-primary btn-sm",
                     disabled: *importing.read(),
@@ -226,51 +190,6 @@ pub fn ModsView(mut ctx: AppCtx) -> Element {
                         });
                     },
                     if *importing.read() { "Importing..." } else { "+ Install from Archive" }
-                }
-            }
-        }
-
-        if *show_new_profile.read() {
-            div { class: "card",
-                div { class: "row",
-                    input {
-                        class: "text-input",
-                        style: "max-width: 260px;",
-                        placeholder: "New profile name (e.g., Vanilla+, Hardcore)...",
-                        value: "{new_profile_name}",
-                        oninput: move |evt| new_profile_name.set(evt.value()),
-                    }
-                    button {
-                        class: "btn btn-primary btn-sm",
-                        onclick: move |_| {
-                            let name = new_profile_name.read().trim().to_string();
-                            if name.is_empty() {
-                                ctx.show_toast(ToastKind::Error, "Enter a profile name.");
-                                return;
-                            }
-                            let new_id = uuid::Uuid::new_v4().to_string();
-                            let gid = game.id.clone();
-                            {
-                                let mut db = ctx.db.write();
-                                db.loadouts.push(Loadout {
-                                    id: new_id.clone(),
-                                    game_id: gid.clone(),
-                                    name: name.clone(),
-                                    entries: Vec::new(),
-                                    created_at: Utc::now(),
-                                    updated_at: Utc::now(),
-                                });
-                                if let Some(g) = db.games.iter_mut().find(|g| g.id == gid) {
-                                    g.active_loadout_id = Some(new_id);
-                                }
-                            }
-                            new_profile_name.set(String::new());
-                            show_new_profile.set(false);
-                            ctx.save_db();
-                            ctx.show_toast(ToastKind::Success, format!("Created profile '{}'", name));
-                        },
-                        "Create Profile"
-                    }
                 }
             }
         }
