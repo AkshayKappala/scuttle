@@ -544,6 +544,63 @@ html, body {
     gap: 22px;
 }
 
+.content-scroll.content-scroll--flush {
+    padding: 0;
+    overflow: hidden;
+    gap: 0;
+}
+
+/* Embedded Browse Tab (child WebView2) */
+.browse-shell {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.browse-toolbar {
+    height: 46px;
+    min-height: 46px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--bg-rail);
+    border-bottom: 1px solid var(--border);
+}
+
+.browse-address-form {
+    flex: 1;
+    display: flex;
+    min-width: 0;
+}
+
+.browse-address-input {
+    width: 100%;
+    height: 30px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+}
+
+.browse-canvas {
+    flex: 1;
+    position: relative;
+    background: #14151a;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.browse-loading-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
 /* Centered column for Health Check & Game Settings (matches screenshots) */
 .centered-page {
     width: 100%;

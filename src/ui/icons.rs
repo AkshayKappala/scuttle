@@ -40,6 +40,7 @@ pub enum Icon {
     Bell,
     InfoCircle,
     GripVertical,
+    World,
 }
 
 #[component]
@@ -233,6 +234,13 @@ pub fn TablerIcon(
                         path { d: "M15 5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" }
                         path { d: "M15 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" }
                         path { d: "M15 19m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" }
+                    },
+                    Icon::World => rsx! {
+                        path { d: "M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" }
+                        path { d: "M3.6 9h16.8" }
+                        path { d: "M3.6 15h16.8" }
+                        path { d: "M11.5 3a17 17 0 0 0 0 18" }
+                        path { d: "M12.5 3a17 17 0 0 1 0 18" }
                     },
                     Icon::PlayerPlay => rsx! {},
                 }

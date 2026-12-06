@@ -1,3 +1,4 @@
+pub mod browse_view;
 pub mod downloads_view;
 pub mod dropdown;
 pub mod game_settings_view;
@@ -18,8 +19,12 @@ use crate::nexus::nxm::{
 };
 use crate::store::AppStorage;
 use crate::synchronizer::{apply_sync, plan_sync, resolve_loadout_files};
+use browse_view::{
+    compute_browse_bounds, nexus_browse_url_for_game, sync_child_browser, BrowseView,
+    ChildBrowserHandle,
+};
 use chrono::Utc;
-use dioxus::desktop::window;
+use dioxus::desktop::{use_wry_event_handler, window, WindowEvent};
 use dioxus::prelude::*;
 use downloads_view::DownloadsView;
 use dropdown::{Dropdown, DropdownOption};
@@ -84,6 +89,24 @@ pub fn App() -> Element {
     let mut show_notif_center = use_signal(|| false);
     let mut show_new_profile = use_signal(|| false);
     let mut new_profile_name = use_signal(String::new);
+    let browser_handle: ChildBrowserHandle = use_hook(ChildBrowserHandle::new);
+    let shared_browse_url = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(String::new())));
+    let last_browse_game_id = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(Option::<String>::None)));
+
+    {
+        let bh_resize = browser_handle.clone();
+        use_wry_event_handler(move |event, _| {
+            if let dioxus::desktop::tao::event::Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } = event
+            {
+                if let Some(wv) = bh_resize.0.borrow().as_ref() {
+                    let _ = wv.set_bounds(compute_browse_bounds());
+                }
+            }
+        });
+    }
     let sync_preview = use_signal(|| None);
     let integrity_report = use_signal(|| None);
     let download_jobs = use_signal(Vec::new);
@@ -230,6 +253,45 @@ pub fn App() -> Element {
 
     let running_under_dx = std::env::var_os("DIOXUS_CLI_ENABLED").is_some();
     let notif_open = *show_notif_center.read();
+    let in_browse = current_nav == NavView::Game(GameTab::Browse);
+
+    {
+        let bh_sync = browser_handle.clone();
+        let url_sync = shared_browse_url.clone();
+        let last_gid = last_browse_game_id.clone();
+        use_effect(move || {
+            let nav_now = ctx.nav.read().clone();
+            let notif_now = *show_notif_center.read();
+            let visible_now = nav_now == NavView::Game(GameTab::Browse) && !notif_now;
+            let game_now = ctx.current_game();
+            let gid_now = game_now.as_ref().map(|g| g.id.clone());
+            let target_url_now = nexus_browse_url_for_game(game_now.as_ref());
+            let inbox_now = ctx.storage.read().nxm_inbox_dir.clone();
+
+            let game_changed = {
+                let mut prev = last_gid.borrow_mut();
+                if *prev != gid_now {
+                    *prev = gid_now;
+                    true
+                } else {
+                    false
+                }
+            };
+            sync_child_browser(
+                &bh_sync,
+                visible_now,
+                &target_url_now,
+                inbox_now,
+                url_sync.clone(),
+            );
+            if game_changed && visible_now {
+                *url_sync.borrow_mut() = target_url_now.clone();
+                if let Some(wv) = bh_sync.0.borrow().as_ref() {
+                    let _ = wv.load_url(&target_url_now);
+                }
+            }
+        });
+    }
     let all_notifs = ctx.notifications.read().clone();
     let unread_count = all_notifs.iter().filter(|n| n.unread).count();
     let active_popups: Vec<NotificationItem> = all_notifs
@@ -566,6 +628,16 @@ pub fn App() -> Element {
                                             }
                                         }
                                         button {
+                                            class: if current_nav == NavView::Game(GameTab::Browse) { "subnav-item active" } else { "subnav-item" },
+                                            onclick: move |_| ctx.nav.set(NavView::Game(GameTab::Browse)),
+                                            div { class: "subnav-item-left",
+                                                span { class: "subnav-glyph",
+                                                    TablerIcon { icon: Icon::World, size: 16 }
+                                                }
+                                                span { "Browse" }
+                                            }
+                                        }
+                                        button {
                                             class: if current_nav == NavView::Game(GameTab::HealthCheck) { "subnav-item active" } else { "subnav-item" },
                                             onclick: move |_| ctx.nav.set(NavView::Game(GameTab::HealthCheck)),
                                             div { class: "subnav-item-left",
@@ -705,13 +777,21 @@ pub fn App() -> Element {
                     // Rounded Inset Main Workspace Canvas
                     main { class: "main-area",
                         // Active View Content
-                        div { class: "content-scroll",
+                        div {
+                            class: if in_browse { "content-scroll content-scroll--flush" } else { "content-scroll" },
                             match current_nav.clone() {
                                 NavView::AllGames(AllGamesTab::Games) => rsx! { GamesView { ctx } },
                                 NavView::AllGames(AllGamesTab::Library) => rsx! { LibraryView { ctx } },
                                 NavView::Downloads(filter_game_id) => rsx! { DownloadsView { ctx, filter_game_id } },
                                 NavView::Settings => rsx! { SettingsView { ctx } },
                                 NavView::Game(GameTab::Mods) => rsx! { ModsView { ctx } },
+                                NavView::Game(GameTab::Browse) => rsx! {
+                                    BrowseView {
+                                        ctx,
+                                        browser_handle: browser_handle.clone(),
+                                        shared_url: shared_browse_url.clone(),
+                                    }
+                                },
                                 NavView::Game(GameTab::HealthCheck) => rsx! { HealthCheckView { ctx } },
                                 NavView::Game(GameTab::LoadOrder) => rsx! { LoadOrderView { ctx } },
                                 NavView::Game(GameTab::GameSettings) => rsx! { GameSettingsView { ctx } },
