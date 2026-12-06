@@ -3,10 +3,10 @@ use crate::dependencies::{enable_or_add_dependency_to_loadout, merge_dependencie
 use crate::discovery::find_preset_by_id;
 use crate::models::{
     AppDatabase, DownloadJob, DownloadStatus, IntegrityReport, Loadout, LoadoutEntry, ManagedGame,
-    NexusModMeta, SyncPlan,
+    NexusModMeta,
 };
 use crate::nexus::nxm::NxmLink;
-use crate::nexus::NexusClient;
+use crate::nexus::{is_remote_version_newer, NexusClient};
 use crate::store::file_store::FileStore;
 use crate::store::AppStorage;
 use chrono::{DateTime, Utc};
@@ -19,12 +19,6 @@ use std::time::Instant;
 pub const MAX_SPEED_SAMPLES: usize = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AllGamesTab {
-    Games,
-    Library,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GameTab {
     Mods,
     Browse,
@@ -35,7 +29,7 @@ pub enum GameTab {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavView {
-    AllGames(AllGamesTab),
+    Home,
     Game(GameTab),
     /// Dedicated Downloads mode: `None` = "All downloads", `Some(game_id)` = filtered to a managed game.
     Downloads(Option<String>),
@@ -88,6 +82,16 @@ pub struct PendingDependencyInstall {
     pub dependent_mod_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModUpdateInfo {
+    pub mod_id: String,
+    pub mod_name: String,
+    pub game_domain: String,
+    pub nexus_mod_id: u64,
+    pub current_version: String,
+    pub latest_version: String,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct AppCtx {
     pub storage: Signal<AppStorage>,
@@ -95,11 +99,14 @@ pub struct AppCtx {
     pub selected_game_id: Signal<Option<String>>,
     pub nav: Signal<NavView>,
     pub notifications: Signal<Vec<NotificationItem>>,
-    pub sync_preview: Signal<Option<SyncPlan>>,
     pub integrity_report: Signal<Option<IntegrityReport>>,
     pub download_jobs: Signal<Vec<DownloadJob>>,
     pub speed_history: Signal<Vec<f64>>,
     pub pending_dep_installs: Signal<Vec<PendingDependencyInstall>>,
+    pub browse_requested_url: Signal<Option<String>>,
+    pub mod_updates: Signal<Vec<ModUpdateInfo>>,
+    pub checking_updates: Signal<bool>,
+    pub updates_checked_game_id: Signal<Option<String>>,
 }
 
 impl AppCtx {
@@ -631,8 +638,15 @@ impl AppCtx {
                         matched
                     };
 
-                    {
+                    let replaced_archives = {
                         let mut db = ctx.db.write();
+                        let old_archives = replace_existing_nexus_mod(
+                            &mut db,
+                            &lib_mod.id,
+                            &parsed.game_domain,
+                            parsed.mod_id,
+                            &lib_mod.archive_filename,
+                        );
                         db.library.insert(0, lib_mod);
                         if !matched_pending.is_empty() {
                             for req in &matched_pending {
@@ -657,17 +671,33 @@ impl AppCtx {
                                 target_lid.as_deref() == Some(l.id.as_str())
                                     || (target_lid.is_none() && l.game_id == target_gid)
                             }) {
-                                let prio = loadout.next_priority();
-                                loadout.entries.push(crate::models::LoadoutEntry {
-                                    mod_id: mod_id.clone(),
-                                    enabled: true,
-                                    priority: prio,
-                                    target_subpath_override: None,
-                                });
-                                loadout.updated_at = chrono::Utc::now();
+                                if !loadout.entries.iter().any(|e| e.mod_id == mod_id) {
+                                    let prio = loadout.next_priority();
+                                    loadout.entries.push(crate::models::LoadoutEntry {
+                                        mod_id: mod_id.clone(),
+                                        enabled: true,
+                                        priority: prio,
+                                        target_subpath_override: None,
+                                    });
+                                    loadout.updated_at = chrono::Utc::now();
+                                }
                             }
                         }
+                        old_archives
+                    };
+
+                    let dl_dir = ctx.storage.read().downloads_dir.clone();
+                    for old_fname in &replaced_archives {
+                        let old_path = dl_dir.join(old_fname);
+                        if old_path.is_file() {
+                            let _ = std::fs::remove_file(old_path);
+                        }
                     }
+
+                    ctx.mod_updates.write().retain(|u| {
+                        !(u.game_domain.eq_ignore_ascii_case(&parsed.game_domain)
+                            && u.nexus_mod_id == parsed.mod_id)
+                    });
 
                     ctx.save_db();
                     update_job(&mut ctx, &|j| {
@@ -675,7 +705,12 @@ impl AppCtx {
                         j.imported_mod_id = Some(mod_id.clone());
                     });
 
-                    let msg = if !matched_pending.is_empty() {
+                    let msg = if !replaced_archives.is_empty() {
+                        format!(
+                            "Updated '{}' and replaced the previous version in your profile.",
+                            mod_name
+                        )
+                    } else if !matched_pending.is_empty() {
                         format!(
                             "Installed requirement '{}' and enabled it in your loadout.",
                             mod_name
@@ -701,7 +736,12 @@ impl AppCtx {
         });
     }
 
-    /// Opens the Nexus mod page for a missing requirement and remembers it so that once the
+    pub fn open_url_in_browse_tab(&mut self, url: String) {
+        self.browse_requested_url.set(Some(url));
+        self.nav.set(NavView::Game(GameTab::Browse));
+    }
+
+    /// Opens the Nexus mod page for a missing requirement inside the Browse tab and remembers it so that once the
     /// user clicks "Mod Manager Download" (`nxm://`), it is auto-enabled beneath the dependent mod.
     pub fn open_nexus_dependency_page(
         &mut self,
@@ -724,11 +764,11 @@ impl AppCtx {
             "https://www.nexusmods.com/{}/mods/{}?tab=files",
             game_domain, mod_id
         );
-        open_url_in_browser(&files_page_url);
+        self.open_url_in_browse_tab(files_page_url);
         self.show_toast(
             ToastKind::Info,
             format!(
-                "Opened Nexus page for '{}'. Click 'Mod Manager Download' — Scuttle will install and enable it automatically.",
+                "Opened '{}' in Browse. Click 'Mod Manager Download' — Scuttle will install and enable it automatically.",
                 dep_name
             ),
         );
@@ -798,6 +838,121 @@ impl AppCtx {
             }
         });
     }
+
+    /// Checks Nexus Mods for newer versions of all Nexus-linked mods in the active game's loadout.
+    pub fn check_for_mod_updates(&mut self, notify: bool) {
+        if *self.checking_updates.read() {
+            return;
+        }
+        let Some(game) = self.current_game() else {
+            return;
+        };
+        let Some(loadout) = self.current_loadout() else {
+            return;
+        };
+
+        let (api_key, candidates) = {
+            let db = self.db.read();
+            let key = db.config.nexus_api_key.clone();
+            let mut items = Vec::new();
+            let mut seen_mods = std::collections::HashSet::new();
+            for entry in &loadout.entries {
+                if !seen_mods.insert(entry.mod_id.clone()) {
+                    continue;
+                }
+                if let Some(m) = db.library.iter().find(|m| m.id == entry.mod_id) {
+                    if let Some(ref nx) = m.nexus_info {
+                        items.push((
+                            m.id.clone(),
+                            m.name.clone(),
+                            m.version.clone(),
+                            nx.game_domain.clone(),
+                            nx.mod_id,
+                        ));
+                    }
+                }
+            }
+            (key, items)
+        };
+
+        self.updates_checked_game_id.set(Some(game.id.clone()));
+
+        let Some(key) = api_key.filter(|k| !k.trim().is_empty()) else {
+            self.mod_updates.set(Vec::new());
+            if notify {
+                self.show_toast(
+                    ToastKind::Info,
+                    "Add a Nexus Mods API key in Settings to check for mod updates.",
+                );
+            }
+            return;
+        };
+
+        if candidates.is_empty() {
+            self.mod_updates.set(Vec::new());
+            if notify {
+                self.show_toast(ToastKind::Info, "No Nexus-linked mods in this profile to check.");
+            }
+            return;
+        }
+
+        let mut ctx = *self;
+        ctx.checking_updates.set(true);
+
+        spawn(async move {
+            let client = match NexusClient::new(&key) {
+                Ok(c) => c,
+                Err(e) => {
+                    ctx.checking_updates.set(false);
+                    if notify {
+                        ctx.show_toast(ToastKind::Error, format!("Update check failed: {e}"));
+                    }
+                    return;
+                }
+            };
+
+            let futs = candidates.into_iter().map(|(id, name, cur_ver, domain, nx_id)| {
+                let c = client.clone();
+                async move {
+                    let info = c.get_mod_info(&domain, nx_id).await.ok()?;
+                    let latest = info.version?;
+                    if is_remote_version_newer(&cur_ver, &latest) {
+                        Some(ModUpdateInfo {
+                            mod_id: id,
+                            mod_name: name,
+                            game_domain: domain,
+                            nexus_mod_id: nx_id,
+                            current_version: cur_ver,
+                            latest_version: latest,
+                        })
+                    } else {
+                        None
+                    }
+                }
+            });
+
+            let results: Vec<ModUpdateInfo> = futures_util::future::join_all(futs)
+                .await
+                .into_iter()
+                .flatten()
+                .collect();
+
+            let count = results.len();
+            ctx.mod_updates.set(results);
+            ctx.checking_updates.set(false);
+
+            if notify {
+                if count > 0 {
+                    ctx.show_toast(
+                        ToastKind::Warning,
+                        format!("Found {count} mod update(s) available."),
+                    );
+                } else {
+                    ctx.show_toast(ToastKind::Success, "All Nexus mods are up to date.");
+                }
+            }
+        });
+    }
 }
 
 fn enable_mod_in_game_loadout(
@@ -830,6 +985,63 @@ fn enable_mod_in_game_loadout(
     }
     loadout.updated_at = Utc::now();
     Some(game_name)
+}
+
+/// Replaces any older `LibraryMod` entries matching `(game_domain, nexus_mod_id)` in-place across
+/// all loadouts (preserving priority/enabled state) and returns old archive filenames to delete.
+pub fn replace_existing_nexus_mod(
+    db: &mut AppDatabase,
+    new_mod_id: &str,
+    game_domain: &str,
+    nexus_mod_id: u64,
+    new_archive_filename: &str,
+) -> Vec<String> {
+    let mut old_ids = Vec::new();
+    let mut old_archives = Vec::new();
+
+    db.library.retain(|m| {
+        let is_same_nexus = m.id != new_mod_id
+            && m.nexus_info.as_ref().is_some_and(|nx| {
+                nx.game_domain.eq_ignore_ascii_case(game_domain) && nx.mod_id == nexus_mod_id
+            });
+        if is_same_nexus {
+            old_ids.push(m.id.clone());
+            if !m.archive_filename.is_empty()
+                && !m.archive_filename.eq_ignore_ascii_case(new_archive_filename)
+            {
+                old_archives.push(m.archive_filename.clone());
+            }
+            false
+        } else {
+            true
+        }
+    });
+
+    if !old_ids.is_empty() {
+        for loadout in db.loadouts.iter_mut() {
+            let mut already_has_new = loadout.entries.iter().any(|e| e.mod_id == new_mod_id);
+            let mut changed = false;
+            loadout.entries.retain_mut(|entry| {
+                if old_ids.iter().any(|oid| oid == &entry.mod_id) {
+                    changed = true;
+                    if already_has_new {
+                        false
+                    } else {
+                        entry.mod_id = new_mod_id.to_string();
+                        already_has_new = true;
+                        true
+                    }
+                } else {
+                    true
+                }
+            });
+            if changed {
+                loadout.updated_at = Utc::now();
+            }
+        }
+    }
+
+    old_archives
 }
 
 /// Scans `dir` for `.zip`, `.7z`, and `.rar` mod archives, sorted newest-first.

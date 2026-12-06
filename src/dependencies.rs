@@ -516,7 +516,88 @@ pub fn library_mod_matches_dependency(candidate: &LibraryMod, dep: &ModDependenc
         }
     }
 
-    candidate.name.eq_ignore_ascii_case(&dep.name)
+    if candidate.name.eq_ignore_ascii_case(&dep.name) {
+        return true;
+    }
+
+    // Match Nexus mod ID embedded in local Nexus archive filenames (e.g. `RED4ext-2380-1-25-0.zip`).
+    if let Some(mid) = dep.nexus_mod_id {
+        let mid_str = mid.to_string();
+        if candidate
+            .archive_filename
+            .split(['-', '_', '.'])
+            .any(|tok| tok == mid_str)
+        {
+            return true;
+        }
+    }
+
+    // Match well-known framework footprints inside locally imported archives.
+    let lower_files: Vec<String> = candidate
+        .files
+        .iter()
+        .map(|f| f.relative_path.to_ascii_lowercase())
+        .collect();
+    let dep_norm = normalize_mod_label(&dep.name);
+
+    let footprint_match = match dep.nexus_mod_id {
+        Some(107) => lower_files.iter().any(|p| p.ends_with("cyber_engine_tweaks.asi")),
+        Some(2380) => lower_files.iter().any(|p| p.ends_with("red4ext.dll")),
+        Some(1511) => lower_files.iter().any(|p| p.ends_with("scc.exe")),
+        Some(4198) => lower_files.iter().any(|p| p.ends_with("archivexl.dll")),
+        Some(4197) => lower_files.iter().any(|p| p.ends_with("tweakxl.dll")),
+        Some(30379) => lower_files
+            .iter()
+            .any(|p| p.ends_with("skse64_loader.exe") || (p.contains("skse64_") && p.ends_with(".dll"))),
+        Some(32444) => lower_files
+            .iter()
+            .any(|p| (p.contains("versionlib-") || p.contains("version-")) && p.ends_with(".bin")),
+        Some(42147) => lower_files
+            .iter()
+            .any(|p| p.ends_with("f4se_loader.exe") || (p.contains("f4se_") && p.ends_with(".dll"))),
+        _ => match dep_norm.as_str() {
+            "cyber engine tweaks" | "cet" => {
+                lower_files.iter().any(|p| p.ends_with("cyber_engine_tweaks.asi"))
+            }
+            "red4ext" => lower_files.iter().any(|p| p.ends_with("red4ext.dll")),
+            "redscript" => lower_files.iter().any(|p| p.ends_with("scc.exe")),
+            "archivexl" => lower_files.iter().any(|p| p.ends_with("archivexl.dll")),
+            "tweakxl" => lower_files.iter().any(|p| p.ends_with("tweakxl.dll")),
+            _ => false,
+        },
+    };
+    if footprint_match {
+        return true;
+    }
+
+    // Fallback: normalized name / archive filename matching (handles version suffixes like `ArchiveXL 1.16.0`).
+    if dep_norm.len() >= 4 {
+        let cand_name_norm = normalize_mod_label(&candidate.name);
+        let cand_file_norm = normalize_mod_label(&candidate.archive_filename);
+        if cand_name_norm == dep_norm
+            || cand_name_norm.contains(&dep_norm)
+            || cand_file_norm.contains(&dep_norm)
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn normalize_mod_label(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Evaluates all dependencies for every enabled mod in `loadout`.

@@ -926,13 +926,14 @@ tr:hover td {
     align-items: center;
     gap: 6px;
     height: 28px;
-    padding: 0 11px;
+    padding: 0 12px;
     border-radius: var(--radius-xs);
     border: none;
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    min-width: 90px;
+    min-width: 112px;
+    white-space: nowrap;
     justify-content: center;
     transition: filter 0.12s;
 }
@@ -946,9 +947,48 @@ tr:hover td {
     color: #ffffff;
 }
 
+.status-pending {
+    background: #b7791f;
+    color: #ffffff;
+}
+
 .status-disabled {
     background: #373a43;
     color: #d1d5db;
+}
+
+.mod-name-link {
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+    color: var(--text-primary);
+    font: inherit;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    text-align: left;
+    transition: color 0.12s ease;
+}
+
+.mod-name-link:hover {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.mod-name-link-icon {
+    display: inline-flex;
+    color: var(--text-muted);
+    opacity: 0.45;
+    transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.mod-name-link:hover .mod-name-link-icon {
+    opacity: 1;
+    color: var(--accent);
 }
 
 /* =========================================================

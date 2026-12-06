@@ -4,18 +4,26 @@ use crate::ui::icons::{Icon, TablerIcon};
 use crate::ui::state::{open_url_in_browser, AppCtx, ToastKind};
 use dioxus::desktop::tao::dpi::{LogicalPosition, LogicalSize};
 use dioxus::desktop::window;
-use dioxus::desktop::wry::{NewWindowResponse, Rect, WebView, WebViewBuilder};
+use dioxus::desktop::wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder};
 use dioxus::prelude::*;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+pub struct ChildBrowserState {
+    pub webview: Option<WebView>,
+    pub _web_context: Option<WebContext>,
+}
+
 #[derive(Clone)]
-pub struct ChildBrowserHandle(pub Rc<RefCell<Option<WebView>>>);
+pub struct ChildBrowserHandle(pub Rc<RefCell<ChildBrowserState>>);
 
 impl ChildBrowserHandle {
     pub fn new() -> Self {
-        Self(Rc::new(RefCell::new(None)))
+        Self(Rc::new(RefCell::new(ChildBrowserState {
+            webview: None,
+            _web_context: None,
+        })))
     }
 }
 
@@ -37,12 +45,12 @@ pub fn nexus_browse_url_for_game(game: Option<&ManagedGame>) -> String {
     }
 }
 
-pub fn compute_browse_bounds() -> Rect {
+pub fn compute_browse_bounds(extra_top_offset: f64) -> Rect {
     let w = window();
     let scale = w.scale_factor();
     let logical = w.inner_size().to_logical::<f64>(scale);
     let x = 275.0; // 50px rail + 224px subnav + 1px border
-    let y = 93.0; // 46px titlebar + 1px border + 46px browse toolbar
+    let y = 93.0 + extra_top_offset; // 46px titlebar + 1px border + 46px browse toolbar + popup offset
     let width = (logical.width - x).max(160.0);
     let height = (logical.height - y).max(160.0);
     Rect {
@@ -54,24 +62,28 @@ pub fn compute_browse_bounds() -> Rect {
 pub fn sync_child_browser(
     handle: &ChildBrowserHandle,
     visible: bool,
+    extra_top_offset: f64,
     target_url: &str,
     inbox_dir: PathBuf,
+    webview_data_dir: PathBuf,
     shared_url: Rc<RefCell<String>>,
 ) {
     if !visible {
-        if let Some(wv) = handle.0.borrow().as_ref() {
+        if let Some(wv) = handle.0.borrow().webview.as_ref() {
             let _ = wv.set_visible(false);
         }
         return;
     }
 
-    let bounds = compute_browse_bounds();
-    if handle.0.borrow().is_none() {
+    let bounds = compute_browse_bounds(extra_top_offset);
+    if handle.0.borrow().webview.is_none() {
+        let _ = std::fs::create_dir_all(&webview_data_dir);
+        let mut web_ctx = WebContext::new(Some(webview_data_dir));
         let inbox_nav = inbox_dir.clone();
         let inbox_new_win = inbox_dir;
         let url_tracker = shared_url.clone();
 
-        let builder = WebViewBuilder::new()
+        let builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
             .with_url(target_url)
             .with_bounds(bounds)
             .with_navigation_handler(move |url| {
@@ -96,7 +108,9 @@ pub fn sync_child_browser(
             Ok(wv) => {
                 *shared_url.borrow_mut() = target_url.to_string();
                 let _ = wv.set_visible(true);
-                *handle.0.borrow_mut() = Some(wv);
+                let mut state = handle.0.borrow_mut();
+                state._web_context = Some(web_ctx);
+                state.webview = Some(wv);
             }
             Err(err) => {
                 tracing::error!("Failed to create child WebView2 browser: {err}");
@@ -105,7 +119,7 @@ pub fn sync_child_browser(
         return;
     }
 
-    if let Some(wv) = handle.0.borrow().as_ref() {
+    if let Some(wv) = handle.0.borrow().webview.as_ref() {
         let _ = wv.set_bounds(bounds);
         let _ = wv.set_visible(true);
     }
@@ -128,6 +142,18 @@ pub fn BrowseView(
         }
     });
 
+    {
+        let shared_sync = shared_url.clone();
+        use_effect(move || {
+            let _ = ctx.nav.read();
+            let _ = ctx.browse_requested_url.read();
+            let cur = shared_sync.borrow().clone();
+            if !cur.is_empty() && *address_input.peek() != cur {
+                address_input.set(cur);
+            }
+        });
+    }
+
     let navigate_to = {
         let handle = browser_handle.clone();
         let shared = shared_url.clone();
@@ -149,7 +175,7 @@ pub fn BrowseView(
             };
             *shared.borrow_mut() = normalized.clone();
             address_input.set(normalized.clone());
-            if let Some(wv) = handle.0.borrow().as_ref() {
+            if let Some(wv) = handle.0.borrow().webview.as_ref() {
                 let _ = wv.load_url(&normalized);
             }
         }
@@ -171,7 +197,7 @@ pub fn BrowseView(
                         class: "btn btn-icon btn-sm",
                         title: "Back",
                         onclick: move |_| {
-                            if let Some(wv) = h_back.0.borrow().as_ref() {
+                            if let Some(wv) = h_back.0.borrow().webview.as_ref() {
                                 let _ = wv.evaluate_script("window.history.back();");
                             }
                         },
@@ -181,7 +207,7 @@ pub fn BrowseView(
                         class: "btn btn-icon btn-sm",
                         title: "Forward",
                         onclick: move |_| {
-                            if let Some(wv) = h_fwd.0.borrow().as_ref() {
+                            if let Some(wv) = h_fwd.0.borrow().webview.as_ref() {
                                 let _ = wv.evaluate_script("window.history.forward();");
                             }
                         },
@@ -191,7 +217,7 @@ pub fn BrowseView(
                         class: "btn btn-icon btn-sm",
                         title: "Reload",
                         onclick: move |_| {
-                            if let Some(wv) = h_reload.0.borrow().as_ref() {
+                            if let Some(wv) = h_reload.0.borrow().webview.as_ref() {
                                 let _ = wv.evaluate_script("window.location.reload();");
                             }
                         },

@@ -8,16 +8,19 @@ use scuttle::discovery::{
     extract_vdf_value, load_steam_local_icon_data_uri, parse_steam_library_folders,
 };
 use scuttle::models::{
-    DependencyStatus, GameStoreSource, Loadout, LoadoutEntry, ManagedGame, SyncActionKind,
+    AppDatabase, DependencyStatus, GameStoreSource, LibraryMod, Loadout, LoadoutEntry, ManagedGame,
+    NexusModMeta, SyncActionKind,
 };
 use scuttle::nexus::nxm::{drain_nxm_inbox, enqueue_nxm_link, NxmLink};
-use scuttle::nexus::parse_nexus_mod_url;
+use scuttle::nexus::{is_remote_version_newer, parse_nexus_mod_url};
 use scuttle::store::AppStorage;
 use scuttle::synchronizer::{
     apply_sync, capture_disk_state, check_integrity, plan_sync, resolve_loadout_files,
     restore_vanilla,
 };
-use scuttle::ui::state::{format_relative_time, format_speed, scan_downloads_dir};
+use scuttle::ui::state::{
+    format_relative_time, format_speed, replace_existing_nexus_mod, scan_downloads_dir,
+};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
@@ -640,4 +643,127 @@ fn storage_persists_separate_config_json_and_state_json() {
     let reloaded = storage2.load_db().unwrap();
     assert_eq!(reloaded.config.nexus_api_key.as_deref(), Some("test_key_123"));
     assert!(!reloaded.config.prefer_hardlinks);
+}
+
+#[test]
+fn local_archive_requirement_satisfies_dependency_by_footprint_and_name() {
+    let temp = TempDir::new().unwrap();
+    let storage = AppStorage::open_at(temp.path().join("app_data")).unwrap();
+    let archives = temp.path().join("archives");
+    fs::create_dir_all(&archives).unwrap();
+
+    // Dependent mod requiring Cyber Engine Tweaks + RED4ext
+    let dep_zip = archives.join("CoolHudMod.zip");
+    create_test_zip(
+        &dep_zip,
+        &[
+            ("bin/x64/plugins/cyber_engine_tweaks/mods/CoolHud/init.lua", b"print('hi')"),
+            ("red4ext/plugins/CoolHud/CoolHud.dll", b"dll"),
+        ],
+    );
+    let hud_mod = import_archive(&dep_zip, &storage.file_store, ImportOptions::default()).unwrap();
+
+    // Local archive with versioned filename and no nexus_info
+    let cet_zip = archives.join("CET_1.38.1_Game_2.5.zip");
+    create_test_zip(
+        &cet_zip,
+        &[("bin/x64/plugins/cyber_engine_tweaks.asi", b"asi")],
+    );
+    let cet_mod = import_archive(&cet_zip, &storage.file_store, ImportOptions::default()).unwrap();
+
+    let red4ext_zip = archives.join("red4ext_v1.25.0.zip");
+    create_test_zip(
+        &red4ext_zip,
+        &[("red4ext/RED4ext.dll", b"dll")],
+    );
+    let red4ext_mod = import_archive(&red4ext_zip, &storage.file_store, ImportOptions::default()).unwrap();
+
+    let library = vec![hud_mod.clone(), cet_mod.clone(), red4ext_mod.clone()];
+    let loadout = Loadout {
+        id: "l_local".into(),
+        game_id: "g_cp".into(),
+        name: "Default".into(),
+        entries: vec![
+            LoadoutEntry { mod_id: cet_mod.id, enabled: true, priority: 1, target_subpath_override: None },
+            LoadoutEntry { mod_id: red4ext_mod.id, enabled: true, priority: 2, target_subpath_override: None },
+            LoadoutEntry { mod_id: hud_mod.id, enabled: true, priority: 3, target_subpath_override: None },
+        ],
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+    };
+
+    let resolved = resolve_loadout_dependencies(&loadout, &library);
+    assert_eq!(resolved.len(), 2);
+    assert!(resolved.iter().all(|r| r.status.is_satisfied()));
+}
+
+#[test]
+fn version_comparison_detects_newer_nexus_versions() {
+    assert!(is_remote_version_newer("1.38.1", "1.38.2"));
+    assert!(is_remote_version_newer("v1.9.9", "2.0.0"));
+    assert!(is_remote_version_newer("1.0", "1.0.1"));
+    assert!(!is_remote_version_newer("v1.38.1", "1.38.1"));
+    assert!(!is_remote_version_newer("2.0.0", "1.9.9"));
+    assert!(!is_remote_version_newer("1.0.0", ""));
+}
+
+#[test]
+fn replacing_nexus_mod_update_removes_old_version_and_preserves_load_order() {
+    let old_mod = LibraryMod {
+        id: "old_id".into(),
+        name: "CET".into(),
+        version: "1.38.1".into(),
+        archive_filename: "CET_1.38.1.zip".into(),
+        archive_hash: "h1".into(),
+        total_size: 100,
+        files: vec![],
+        nexus_info: Some(NexusModMeta {
+            game_domain: "cyberpunk2077".into(),
+            mod_id: 107,
+            file_id: 1,
+            author: None,
+            summary: None,
+            picture_url: None,
+        }),
+        game_domain_hint: Some("cyberpunk2077".into()),
+        manifest_unique_id: None,
+        dependencies: vec![],
+        imported_at: Utc::now(),
+    };
+    let new_mod = LibraryMod {
+        id: "new_id".into(),
+        version: "1.38.2".into(),
+        archive_filename: "CET_1.38.2.zip".into(),
+        archive_hash: "h2".into(),
+        ..old_mod.clone()
+    };
+
+    let mut db = AppDatabase {
+        library: vec![old_mod],
+        loadouts: vec![Loadout {
+            id: "l1".into(),
+            game_id: "g1".into(),
+            name: "Default".into(),
+            entries: vec![LoadoutEntry {
+                mod_id: "old_id".into(),
+                enabled: true,
+                priority: 3,
+                target_subpath_override: None,
+            }],
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }],
+        ..Default::default()
+    };
+
+    let removed_archives =
+        replace_existing_nexus_mod(&mut db, &new_mod.id, "cyberpunk2077", 107, &new_mod.archive_filename);
+    db.library.insert(0, new_mod);
+
+    assert_eq!(removed_archives, vec!["CET_1.38.1.zip"]);
+    assert_eq!(db.library.len(), 1);
+    assert_eq!(db.library[0].id, "new_id");
+    assert_eq!(db.loadouts[0].entries.len(), 1);
+    assert_eq!(db.loadouts[0].entries[0].mod_id, "new_id");
+    assert_eq!(db.loadouts[0].entries[0].priority, 3);
 }

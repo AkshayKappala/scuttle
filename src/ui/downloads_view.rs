@@ -32,6 +32,13 @@ enum RowAction {
 }
 
 #[derive(Clone, PartialEq)]
+enum DeleteTarget {
+    Job { job_id: String },
+    Library { mod_id: String, archive_filename: String },
+    Disk { path: PathBuf },
+}
+
+#[derive(Clone, PartialEq)]
 struct DownloadRow {
     key: String,
     /// Primary bold display title (Mod Name).
@@ -44,6 +51,7 @@ struct DownloadRow {
     progress_category: &'static str,
     progress: RowProgress,
     action: RowAction,
+    delete_target: Option<DeleteTarget>,
 }
 
 #[component]
@@ -213,6 +221,17 @@ pub fn DownloadsView(mut ctx: AppCtx, filter_game_id: Option<String>) -> Element
             ),
         };
 
+        let delete_target = if matches!(
+            job.status,
+            DownloadStatus::Completed | DownloadStatus::Failed(_)
+        ) {
+            Some(DeleteTarget::Job {
+                job_id: job.id.clone(),
+            })
+        } else {
+            None
+        };
+
         rows.push(DownloadRow {
             key: format!("job-{}", job.id),
             mod_name: job.display_name.clone(),
@@ -223,6 +242,7 @@ pub fn DownloadsView(mut ctx: AppCtx, filter_game_id: Option<String>) -> Element
             progress_category,
             progress,
             action,
+            delete_target,
         });
     }
 
@@ -285,6 +305,10 @@ pub fn DownloadsView(mut ctx: AppCtx, filter_game_id: Option<String>) -> Element
             progress_category: "finished",
             progress: RowProgress::Finished,
             action,
+            delete_target: Some(DeleteTarget::Library {
+                mod_id: m.id.clone(),
+                archive_filename: m.archive_filename.clone(),
+            }),
         });
     }
 
@@ -326,6 +350,9 @@ pub fn DownloadsView(mut ctx: AppCtx, filter_game_id: Option<String>) -> Element
             action: RowAction::InstallDisk {
                 path: entry.path.clone(),
             },
+            delete_target: Some(DeleteTarget::Disk {
+                path: entry.path.clone(),
+            }),
         });
     }
 
@@ -607,36 +634,83 @@ pub fn DownloadsView(mut ctx: AppCtx, filter_game_id: Option<String>) -> Element
                                                 }
                                             }
                                             td { style: "text-align: right;",
-                                                match row_action {
-                                                    RowAction::InProgress => rsx! {
-                                                        span { style: "font-size: 11.5px; color: var(--text-muted);", "—" }
-                                                    },
-                                                    RowAction::Installed => rsx! {
-                                                        span { class: "pill pill-green",
-                                                            TablerIcon { icon: Icon::Check, size: 12 }
-                                                            "Installed"
+                                                div { class: "row", style: "justify-content: flex-end; gap: 6px;",
+                                                    match row_action {
+                                                        RowAction::InProgress => rsx! {
+                                                            span { style: "font-size: 11.5px; color: var(--text-muted);", "—" }
+                                                        },
+                                                        RowAction::Installed => rsx! {
+                                                            span { class: "pill pill-green",
+                                                                TablerIcon { icon: Icon::Check, size: 12 }
+                                                                "Installed"
+                                                            }
+                                                        },
+                                                        RowAction::InstallLibrary { mod_id } => rsx! {
+                                                            button {
+                                                                class: "btn btn-orange btn-sm",
+                                                                onclick: move |_| {
+                                                                    ctx.install_library_mod(mod_id.clone(), target_gid_action.clone());
+                                                                },
+                                                                TablerIcon { icon: Icon::Plus, size: 13 }
+                                                                "Install"
+                                                            }
+                                                        },
+                                                        RowAction::InstallDisk { path } => rsx! {
+                                                            button {
+                                                                class: "btn btn-orange btn-sm",
+                                                                onclick: move |_| {
+                                                                    ctx.import_and_install_archive(path.clone(), target_gid_action.clone());
+                                                                },
+                                                                TablerIcon { icon: Icon::Plus, size: 13 }
+                                                                "Install"
+                                                            }
+                                                        },
+                                                    }
+                                                    if let Some(del) = row.delete_target.clone() {
+                                                        {
+                                                            let dl_dir_del = downloads_dir.clone();
+                                                            let del_name = row.mod_name.clone();
+                                                            rsx! {
+                                                                button {
+                                                                    class: "btn btn-icon btn-sm",
+                                                                    title: "Delete from download history",
+                                                                    onclick: move |_| {
+                                                                        match del.clone() {
+                                                                            DeleteTarget::Job { job_id } => {
+                                                                                ctx.download_jobs.write().retain(|j| j.id != job_id);
+                                                                            }
+                                                                            DeleteTarget::Library { mod_id, archive_filename } => {
+                                                                                {
+                                                                                    let mut db = ctx.db.write();
+                                                                                    db.library.retain(|m| m.id != mod_id);
+                                                                                    for l in db.loadouts.iter_mut() {
+                                                                                        l.entries.retain(|e| e.mod_id != mod_id);
+                                                                                    }
+                                                                                }
+                                                                                if !archive_filename.is_empty() {
+                                                                                    let disk_file = dl_dir_del.join(&archive_filename);
+                                                                                    if disk_file.is_file() {
+                                                                                        let _ = std::fs::remove_file(disk_file);
+                                                                                    }
+                                                                                }
+                                                                                ctx.save_db();
+                                                                                disk_entries.set(scan_downloads_dir(&dl_dir_del));
+                                                                            }
+                                                                            DeleteTarget::Disk { path } => {
+                                                                                let _ = std::fs::remove_file(&path);
+                                                                                disk_entries.set(scan_downloads_dir(&dl_dir_del));
+                                                                            }
+                                                                        }
+                                                                        ctx.show_toast(
+                                                                            ToastKind::Info,
+                                                                            format!("Deleted '{}' from download history.", del_name),
+                                                                        );
+                                                                    },
+                                                                    TablerIcon { icon: Icon::Trash, size: 14 }
+                                                                }
+                                                            }
                                                         }
-                                                    },
-                                                    RowAction::InstallLibrary { mod_id } => rsx! {
-                                                        button {
-                                                            class: "btn btn-orange btn-sm",
-                                                            onclick: move |_| {
-                                                                ctx.install_library_mod(mod_id.clone(), target_gid_action.clone());
-                                                            },
-                                                            TablerIcon { icon: Icon::Plus, size: 13 }
-                                                            "Install"
-                                                        }
-                                                    },
-                                                    RowAction::InstallDisk { path } => rsx! {
-                                                        button {
-                                                            class: "btn btn-orange btn-sm",
-                                                            onclick: move |_| {
-                                                                ctx.import_and_install_archive(path.clone(), target_gid_action.clone());
-                                                            },
-                                                            TablerIcon { icon: Icon::Plus, size: 13 }
-                                                            "Install"
-                                                        }
-                                                    },
+                                                    }
                                                 }
                                             }
                                         }

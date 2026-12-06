@@ -448,3 +448,55 @@ pub fn parse_nexus_mod_url(raw_url: &str) -> Option<(String, u64)> {
         None
     }
 }
+
+/// Returns `true` when `remote` represents a strictly newer version than `local`.
+pub fn is_remote_version_newer(local: &str, remote: &str) -> bool {
+    let clean = |s: &str| {
+        s.trim()
+            .trim_start_matches(['v', 'V'])
+            .trim()
+            .to_string()
+    };
+    let l_str = clean(local);
+    let r_str = clean(remote);
+    if l_str.is_empty() || r_str.is_empty() || l_str.eq_ignore_ascii_case(&r_str) {
+        return false;
+    }
+
+    let tokenize = |s: &str| -> Vec<String> {
+        s.split(['.', '-', '_', '+'])
+            .filter(|t| !t.is_empty())
+            .map(|t| t.to_string())
+            .collect()
+    };
+
+    let l_parts = tokenize(&l_str);
+    let r_parts = tokenize(&r_str);
+    let max_len = l_parts.len().max(r_parts.len());
+
+    for i in 0..max_len {
+        let lp = l_parts.get(i).map(String::as_str).unwrap_or("0");
+        let rp = r_parts.get(i).map(String::as_str).unwrap_or("0");
+        match (lp.parse::<u64>(), rp.parse::<u64>()) {
+            (Ok(ln), Ok(rn)) => {
+                if rn > ln {
+                    return true;
+                }
+                if rn < ln {
+                    return false;
+                }
+            }
+            _ => {
+                let cmp = rp.to_ascii_lowercase().cmp(&lp.to_ascii_lowercase());
+                if cmp == std::cmp::Ordering::Greater {
+                    return true;
+                }
+                if cmp == std::cmp::Ordering::Less {
+                    return false;
+                }
+            }
+        }
+    }
+
+    false
+}

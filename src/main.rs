@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
+use dioxus::desktop::{icon_from_memory, Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
 use scuttle::nexus::nxm::{enqueue_nxm_link, SingleInstanceGuard};
 use scuttle::store::AppStorage;
@@ -50,8 +50,11 @@ fn main() {
         }
     };
 
+    let window_icon = icon_from_memory(include_bytes!("../assets/icon.png")).ok();
+
     let window = WindowBuilder::new()
         .with_title("Scuttle")
+        .with_window_icon(window_icon)
         .with_decorations(false)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(920.0, 620.0))

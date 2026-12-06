@@ -5,7 +5,6 @@ pub mod game_settings_view;
 pub mod games_view;
 pub mod health_check_view;
 pub mod icons;
-pub mod library_view;
 pub mod load_order_view;
 pub mod mods_view;
 pub mod settings_view;
@@ -13,7 +12,7 @@ pub mod state;
 
 use crate::dependencies::{find_dependency_order_warnings, resolve_loadout_dependencies};
 use crate::discovery::{launch_game, resolve_game_icon};
-use crate::models::{Loadout, SyncActionKind, SyncPlan};
+use crate::models::Loadout;
 use crate::nexus::nxm::{
     drain_nxm_inbox, is_nxm_registered_for_current_exe, register_nxm_protocol,
 };
@@ -32,12 +31,11 @@ use game_settings_view::GameSettingsView;
 use games_view::GamesView;
 use health_check_view::HealthCheckView;
 use icons::{Icon, TablerIcon};
-use library_view::LibraryView;
 use load_order_view::LoadOrderView;
 use mods_view::ModsView;
 use settings_view::SettingsView;
 use state::{
-    format_relative_time, game_initials, AllGamesTab, AppCtx, GameTab, NavView,
+    format_relative_time, game_initials, AppCtx, GameTab, NavView,
     NotificationAction, NotificationItem, ToastKind,
 };
 
@@ -63,7 +61,7 @@ pub fn App() -> Element {
     let selected_game_id = use_signal(move || db.read().games.first().map(|g| g.id.clone()));
     let nav = use_signal(move || {
         if db.read().games.is_empty() {
-            NavView::AllGames(AllGamesTab::Games)
+            NavView::Home
         } else {
             NavView::Game(GameTab::Mods)
         }
@@ -101,16 +99,19 @@ pub fn App() -> Element {
                 ..
             } = event
             {
-                if let Some(wv) = bh_resize.0.borrow().as_ref() {
-                    let _ = wv.set_bounds(compute_browse_bounds());
+                if let Some(wv) = bh_resize.0.borrow().webview.as_ref() {
+                    let _ = wv.set_bounds(compute_browse_bounds(0.0));
                 }
             }
         });
     }
-    let sync_preview = use_signal(|| None);
     let integrity_report = use_signal(|| None);
     let download_jobs = use_signal(Vec::new);
     let pending_dep_installs = use_signal(Vec::new);
+    let browse_requested_url = use_signal(|| Option::<String>::None);
+    let mod_updates = use_signal(Vec::new);
+    let checking_updates = use_signal(|| false);
+    let updates_checked_game_id = use_signal(|| Option::<String>::None);
     let speed_history = use_signal(Vec::new);
     let mut is_maximized = use_signal(|| window().is_maximized());
     let mut last_titlebar_click = use_signal(|| Option::<std::time::Instant>::None);
@@ -140,12 +141,24 @@ pub fn App() -> Element {
         selected_game_id,
         nav,
         notifications,
-        sync_preview,
         integrity_report,
         download_jobs,
         pending_dep_installs,
+        browse_requested_url,
+        mod_updates,
+        checking_updates,
+        updates_checked_game_id,
         speed_history,
     };
+
+    // Automatically check for mod updates when app opens or selected game changes
+    use_effect(move || {
+        let selected = ctx.selected_game_id.read().clone();
+        let checked = ctx.updates_checked_game_id.read().clone();
+        if selected.is_some() && selected != checked {
+            ctx.check_for_mod_updates(false);
+        }
+    });
 
     // Background poller for incoming nxm:// protocol links dropped into nxm_inbox/
     use_future(move || async move {
@@ -168,7 +181,7 @@ pub fn App() -> Element {
     let current_loadout = ctx.current_loadout();
     let db_snap = ctx.db.read().clone();
     let current_nav = ctx.nav.read().clone();
-    let in_all_games = matches!(current_nav, NavView::AllGames(_));
+    let in_all_games = matches!(current_nav, NavView::Home);
     let in_downloads = matches!(current_nav, NavView::Downloads(_));
     let in_settings = current_nav == NavView::Settings;
     let in_game_mode = matches!(current_nav, NavView::Game(_));
@@ -191,8 +204,17 @@ pub fn App() -> Element {
         None => 0,
     };
 
-    let has_health_warning = missing_deps_count > 0 || order_warnings_count > 0 || conflict_count > 0;
+    let has_health_warning = missing_deps_count > 0
+        || order_warnings_count > 0
+        || conflict_count > 0
+        || !ctx.mod_updates.read().is_empty();
     let load_order_badge_count = order_warnings_count + conflict_count;
+    let pending_sync_count = match (&current_game, &current_loadout) {
+        (Some(g), Some(l)) => plan_sync(g, l, &db_snap.library)
+            .map(|p| p.actions.len())
+            .unwrap_or(0),
+        _ => 0,
+    };
     let active_downloads = ctx
         .download_jobs
         .read()
@@ -231,22 +253,18 @@ pub fn App() -> Element {
 
         match result {
             Ok(summary) => {
-                ctx.sync_preview.set(None);
                 ctx.save_db();
+                let updated = summary.deployed_hardlinks + summary.deployed_copies;
                 ctx.show_toast(
                     ToastKind::Success,
                     format!(
-                        "Deployed! {} hardlink(s), {} copy(s), {} vanilla backed up, {} restored, {} removed.",
-                        summary.deployed_hardlinks,
-                        summary.deployed_copies,
-                        summary.backed_up_vanilla_files,
-                        summary.restored_vanilla_files,
-                        summary.removed_files
+                        "Applied to game folder! {} file(s) installed, {} removed.",
+                        updated, summary.removed_files
                     ),
                 );
             }
             Err(e) => {
-                ctx.show_toast(ToastKind::Error, format!("Deploy failed: {e}"));
+                ctx.show_toast(ToastKind::Error, format!("Apply failed: {e}"));
             }
         }
     };
@@ -263,10 +281,30 @@ pub fn App() -> Element {
             let nav_now = ctx.nav.read().clone();
             let notif_now = *show_notif_center.read();
             let visible_now = nav_now == NavView::Game(GameTab::Browse) && !notif_now;
+            let extra_top_offset: f64 = if visible_now {
+                let popups_h: f64 = ctx
+                    .notifications
+                    .read()
+                    .iter()
+                    .filter(|n| n.popup_visible)
+                    .take(4)
+                    .map(|n| if n.action.is_some() { 116.0 } else { 66.0 })
+                    .sum();
+                if popups_h > 0.0 {
+                    popups_h + 12.0
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let requested_now = ctx.browse_requested_url.read().clone();
             let game_now = ctx.current_game();
             let gid_now = game_now.as_ref().map(|g| g.id.clone());
-            let target_url_now = nexus_browse_url_for_game(game_now.as_ref());
+            let default_url_now = nexus_browse_url_for_game(game_now.as_ref());
+            let target_url_now = requested_now.clone().unwrap_or(default_url_now);
             let inbox_now = ctx.storage.read().nxm_inbox_dir.clone();
+            let webview_dir_now = ctx.storage.read().root_dir.join("webview");
 
             let game_changed = {
                 let mut prev = last_gid.borrow_mut();
@@ -277,16 +315,27 @@ pub fn App() -> Element {
                     false
                 }
             };
+            let was_created = bh_sync.0.borrow().webview.is_some();
             sync_child_browser(
                 &bh_sync,
                 visible_now,
+                extra_top_offset,
                 &target_url_now,
                 inbox_now,
+                webview_dir_now,
                 url_sync.clone(),
             );
-            if game_changed && visible_now {
+            if visible_now && requested_now.is_some() {
+                ctx.browse_requested_url.set(None);
                 *url_sync.borrow_mut() = target_url_now.clone();
-                if let Some(wv) = bh_sync.0.borrow().as_ref() {
+                if was_created {
+                    if let Some(wv) = bh_sync.0.borrow().webview.as_ref() {
+                        let _ = wv.load_url(&target_url_now);
+                    }
+                }
+            } else if game_changed && visible_now && was_created {
+                *url_sync.borrow_mut() = target_url_now.clone();
+                if let Some(wv) = bh_sync.0.borrow().webview.as_ref() {
                     let _ = wv.load_url(&target_url_now);
                 }
             }
@@ -317,7 +366,7 @@ pub fn App() -> Element {
                 button {
                     class: if in_all_games { "rail-btn active" } else { "rail-btn" },
                     title: "Home",
-                    onclick: move |_| ctx.nav.set(NavView::AllGames(AllGamesTab::Games)),
+                    onclick: move |_| ctx.nav.set(NavView::Home),
                     TablerIcon { icon: Icon::Home, size: 17 }
                 }
 
@@ -358,7 +407,7 @@ pub fn App() -> Element {
                     button {
                         class: "rail-add-btn",
                         title: "Add a game",
-                        onclick: move |_| ctx.nav.set(NavView::AllGames(AllGamesTab::Games)),
+                        onclick: move |_| ctx.nav.set(NavView::Home),
                         TablerIcon { icon: Icon::Plus, size: 15 }
                     }
                 }
@@ -416,10 +465,16 @@ pub fn App() -> Element {
                                 }
                                 span { "{game.name}" }
                             }
-                            if let Some(ref applied) = game.applied_state {
-                                span { class: "pill pill-green", "Deployed · {applied.files.len()} files" }
+                            if pending_sync_count > 0 {
+                                span {
+                                    class: "pill pill-amber",
+                                    title: "Profile changes haven't been applied to the game folder yet",
+                                    "{pending_sync_count} pending change(s)"
+                                }
+                            } else if let Some(ref applied) = game.applied_state {
+                                span { class: "pill pill-green", "Up to date · {applied.files.len()} files" }
                             } else {
-                                span { class: "pill", "Vanilla" }
+                                span { class: "pill", "Original (No mods)" }
                             }
                         } else {
                             div { class: "titlebar-context",
@@ -436,34 +491,22 @@ pub fn App() -> Element {
 
                     // Right controls + Windows controls
                     div { class: "titlebar-right",
-                        if in_game_mode {
-                            if let Some(ref game) = current_game {
-                                {
-                                    let game_for_preview = game.clone();
-                                    rsx! {
-                                        button {
-                                            class: "btn btn-sm",
-                                            onclick: move |_| {
-                                                let Some(loadout) = ctx.current_loadout() else {
-                                                    ctx.show_toast(ToastKind::Error, "No active loadout.");
-                                                    return;
-                                                };
-                                                let lib = ctx.db.read().library.clone();
-                                                match plan_sync(&game_for_preview, &loadout, &lib) {
-                                                    Ok(plan) => ctx.sync_preview.set(Some(plan)),
-                                                    Err(e) => ctx.show_toast(ToastKind::Error, format!("Preview failed: {e}")),
-                                                }
-                                            },
-                                            TablerIcon { icon: Icon::Eye, size: 14 }
-                                            "Preview"
-                                        }
-                                        button {
-                                            class: "btn btn-orange btn-sm",
-                                            onclick: move |_| run_apply_sync(),
-                                            TablerIcon { icon: Icon::Rocket, size: 14 }
-                                            "Deploy Mods"
-                                        }
-                                    }
+                        if in_game_mode && current_game.is_some() {
+                            if pending_sync_count > 0 {
+                                button {
+                                    class: "btn btn-orange btn-sm",
+                                    title: "Apply your enabled mods and load order to the game folder",
+                                    onclick: move |_| run_apply_sync(),
+                                    TablerIcon { icon: Icon::Rocket, size: 14 }
+                                    "Apply Changes ({pending_sync_count})"
+                                }
+                            } else {
+                                button {
+                                    class: "btn btn-sm",
+                                    disabled: true,
+                                    title: "Your game folder already matches this profile",
+                                    TablerIcon { icon: Icon::Check, size: 14 }
+                                    "Up to Date"
                                 }
                             }
                         }
@@ -534,8 +577,8 @@ pub fn App() -> Element {
                         if in_all_games {
                             nav { class: "subnav-list",
                                 button {
-                                    class: if current_nav == NavView::AllGames(AllGamesTab::Games) { "subnav-item active" } else { "subnav-item" },
-                                    onclick: move |_| ctx.nav.set(NavView::AllGames(AllGamesTab::Games)),
+                                    class: if current_nav == NavView::Home { "subnav-item active" } else { "subnav-item" },
+                                    onclick: move |_| ctx.nav.set(NavView::Home),
                                     div { class: "subnav-item-left",
                                         span { class: "subnav-glyph",
                                             TablerIcon { icon: Icon::DeviceGamepad, size: 16 }
@@ -543,17 +586,6 @@ pub fn App() -> Element {
                                         span { "Games" }
                                     }
                                     span { class: "subnav-count", "{db_snap.games.len()}" }
-                                }
-                                button {
-                                    class: if current_nav == NavView::AllGames(AllGamesTab::Library) { "subnav-item active" } else { "subnav-item" },
-                                    onclick: move |_| ctx.nav.set(NavView::AllGames(AllGamesTab::Library)),
-                                    div { class: "subnav-item-left",
-                                        span { class: "subnav-glyph",
-                                            TablerIcon { icon: Icon::Package, size: 16 }
-                                        }
-                                        span { "Library" }
-                                    }
-                                    span { class: "subnav-count", "{db_snap.library.len()}" }
                                 }
                             }
                         } else if let NavView::Downloads(ref selected_dl_game) = current_nav {
@@ -780,8 +812,7 @@ pub fn App() -> Element {
                         div {
                             class: if in_browse { "content-scroll content-scroll--flush" } else { "content-scroll" },
                             match current_nav.clone() {
-                                NavView::AllGames(AllGamesTab::Games) => rsx! { GamesView { ctx } },
-                                NavView::AllGames(AllGamesTab::Library) => rsx! { LibraryView { ctx } },
+                                NavView::Home => rsx! { GamesView { ctx } },
                                 NavView::Downloads(filter_game_id) => rsx! { DownloadsView { ctx, filter_game_id } },
                                 NavView::Settings => rsx! { SettingsView { ctx } },
                                 NavView::Game(GameTab::Mods) => rsx! { ModsView { ctx } },
@@ -992,116 +1023,6 @@ pub fn App() -> Element {
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // Sync Preview Modal
-        if let Some(plan) = ctx.sync_preview.read().clone() {
-            SyncPreviewModal {
-                plan,
-                on_close: move |_| ctx.sync_preview.set(None),
-                on_apply: move |_| run_apply_sync(),
-            }
-        }
-    }
-}
-
-#[component]
-fn SyncPreviewModal(
-    plan: SyncPlan,
-    on_close: EventHandler<()>,
-    on_apply: EventHandler<()>,
-) -> Element {
-    rsx! {
-        div { class: "modal-backdrop",
-            div { class: "modal-card",
-                div { class: "modal-header",
-                    div {
-                        div { class: "card-title", "3-Way Deploy Preview" }
-                        div { class: "card-subtitle",
-                            "{plan.actions.len()} pending disk operation(s) · {plan.total_target_files} target file(s) · {plan.conflicts.len()} conflict(s)"
-                        }
-                    }
-                    button {
-                        class: "btn btn-sm btn-icon",
-                        onclick: move |_| on_close.call(()),
-                        TablerIcon { icon: Icon::X, size: 15 }
-                    }
-                }
-
-                div { class: "modal-body",
-                    if !plan.missing_dependencies.is_empty() {
-                        div {
-                            class: "card",
-                            style: "border-color: rgba(245, 185, 66, 0.45); background: rgba(245, 185, 66, 0.08); padding: 12px 14px;",
-                            div { class: "row", style: "font-weight: 700; color: var(--amber); font-size: 12.5px;",
-                                TablerIcon { icon: Icon::AlertTriangle, size: 15 }
-                                span { "{plan.missing_dependencies.len()} missing required mod(s) — see Health check" }
-                            }
-                            div { class: "file-list-box", style: "max-height: 100px;",
-                                for dep in plan.missing_dependencies.iter() {
-                                    div { "{dep.dependent_mod_name} requires '{dep.dependency.name}'" }
-                                }
-                            }
-                        }
-                    }
-
-                    if !plan.external_modifications.is_empty() {
-                        div { class: "pill pill-amber",
-                            "Warning: {plan.external_modifications.len()} previously deployed file(s) were modified externally on disk."
-                        }
-                    }
-
-                    if plan.actions.is_empty() {
-                        div { class: "empty-state",
-                            h3 { "Game folder is already up to date!" }
-                            p { "No file changes are needed to match the active loadout." }
-                        }
-                    } else {
-                        div { class: "table-wrap",
-                            table {
-                                thead {
-                                    tr {
-                                        th { "Action" }
-                                        th { "Path" }
-                                        th { "Detail" }
-                                    }
-                                }
-                                tbody {
-                                    for item in plan.actions.iter().take(200) {
-                                        {
-                                            let badge_cls = match item.kind {
-                                                SyncActionKind::DeployNew => "pill pill-green",
-                                                SyncActionKind::UpdateModFile => "pill pill-blue",
-                                                SyncActionKind::OverwriteVanilla => "pill pill-amber",
-                                                SyncActionKind::RemoveModFile => "pill pill-red",
-                                                SyncActionKind::RestoreVanilla => "pill pill-green",
-                                            };
-                                            rsx! {
-                                                tr {
-                                                    td { span { class: "{badge_cls}", "{item.kind}" } }
-                                                    td { span { class: "mono", "{item.relative_path}" } }
-                                                    td { "{item.detail}" }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                div { class: "modal-footer",
-                    button { class: "btn", onclick: move |_| on_close.call(()), "Close" }
-                    button {
-                        class: "btn btn-orange",
-                        disabled: plan.actions.is_empty(),
-                        onclick: move |_| on_apply.call(()),
-                        TablerIcon { icon: Icon::Rocket, size: 14 }
-                        "Deploy {plan.actions.len()} Change(s)"
                     }
                 }
             }

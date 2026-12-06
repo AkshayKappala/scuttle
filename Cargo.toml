@@ -1,6 +1,6 @@
 [package]
 name = "scuttle"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A minimal, cross-game Windows mod manager in Rust + Dioxus, inspired by NexusMods.App"
 

@@ -5,7 +5,7 @@ use crate::dependencies::{
 use crate::models::{DependencyStatus, ResolvedDependency};
 use crate::synchronizer::{check_integrity, resolve_loadout_files};
 use crate::ui::icons::{Icon, TablerIcon};
-use crate::ui::state::{game_initials, open_url_in_browser, AppCtx, GameTab, NavView, ToastKind};
+use crate::ui::state::{game_initials, AppCtx, GameTab, NavView, ToastKind};
 use dioxus::prelude::*;
 use std::collections::BTreeMap;
 
@@ -50,10 +50,31 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
     }
 
     let total_missing: usize = grouped_missing.values().map(|v| v.len()).sum();
+    let mod_updates = ctx.mod_updates.read().clone();
+    let is_checking_updates = *ctx.checking_updates.read();
+    let has_nexus_key = db_snap
+        .config
+        .nexus_api_key
+        .as_deref()
+        .is_some_and(|k| !k.trim().is_empty());
+    let nexus_mod_count = loadout
+        .entries
+        .iter()
+        .filter(|e| {
+            db_snap
+                .library
+                .iter()
+                .find(|m| m.id == e.mod_id)
+                .is_some_and(|m| m.nexus_info.is_some())
+        })
+        .count();
     let integrity_report = ctx.integrity_report.read().clone();
     let has_integrity_issues = integrity_report.as_ref().is_some_and(|r| !r.is_clean);
-    let has_any_warning =
-        total_missing > 0 || !order_warnings.is_empty() || !conflicts.is_empty() || has_integrity_issues;
+    let has_any_warning = total_missing > 0
+        || !order_warnings.is_empty()
+        || !conflicts.is_empty()
+        || !mod_updates.is_empty()
+        || has_integrity_issues;
 
     let loadout_id = loadout.id.clone();
     let lid_fix_order = loadout.id.clone();
@@ -211,7 +232,7 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
                                                                                 Some(parent_mid.clone()),
                                                                             );
                                                                         },
-                                                                        TablerIcon { icon: Icon::ExternalLink, size: 13 }
+                                                                        TablerIcon { icon: Icon::World, size: 13 }
                                                                         "Install via mod page"
                                                                     }
                                                                 },
@@ -219,9 +240,9 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
                                                                     if let Some(u) = url {
                                                                         button {
                                                                             class: "btn btn-sm",
-                                                                            onclick: move |_| open_url_in_browser(&u),
-                                                                            TablerIcon { icon: Icon::ExternalLink, size: 13 }
-                                                                        "Install via mod page"
+                                                                            onclick: move |_| ctx.open_url_in_browse_tab(u.clone()),
+                                                                            TablerIcon { icon: Icon::World, size: 13 }
+                                                                            "Install via mod page"
                                                                         }
                                                                     }
                                                                     button {
@@ -331,6 +352,76 @@ pub fn HealthCheckView(mut ctx: AppCtx) -> Element {
                         div { class: "file-list-box", style: "max-height: 140px;",
                             for c in conflicts.iter().take(25) {
                                 div { "{c.relative_path}  →  winner: {c.winner_mod_name}" }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Mod Updates Check Card
+            div { class: "hc-group-card",
+                div { class: "hc-group-header",
+                    div { class: "row",
+                        if !mod_updates.is_empty() {
+                            span { style: "color: var(--amber); display: inline-flex;",
+                                TablerIcon { icon: Icon::Download, size: 16 }
+                            }
+                            span { "Mod updates available ({mod_updates.len()})" }
+                        } else {
+                            TablerIcon { icon: Icon::Download, size: 16 }
+                            span { "Mod updates" }
+                        }
+                    }
+                    button {
+                        class: "btn btn-sm",
+                        disabled: is_checking_updates,
+                        onclick: move |_| ctx.check_for_mod_updates(true),
+                        TablerIcon { icon: Icon::Refresh, size: 13 }
+                        if is_checking_updates { "Checking..." } else { "Check for Updates" }
+                    }
+                }
+                div { class: "hc-group-body",
+                    if !has_nexus_key {
+                        div { style: "font-size: 12.5px; color: var(--text-secondary);",
+                            "Add your Nexus Mods API key in Settings to check for mod updates."
+                        }
+                    } else if is_checking_updates && mod_updates.is_empty() {
+                        div { style: "font-size: 12.5px; color: var(--text-secondary);",
+                            "Checking Nexus Mods for newer versions..."
+                        }
+                    } else if mod_updates.is_empty() {
+                        div { class: "row",
+                            span { class: "pill pill-green", "Up to date" }
+                            span { style: "font-size: 12.5px; color: var(--text-secondary);",
+                                "All {nexus_mod_count} Nexus-linked mod(s) in this profile are up to date."
+                            }
+                        }
+                    } else {
+                        for u in mod_updates.iter() {
+                            {
+                                let page_url = format!(
+                                    "https://www.nexusmods.com/{}/mods/{}?tab=files",
+                                    u.game_domain, u.nexus_mod_id
+                                );
+                                rsx! {
+                                    div {
+                                        key: "upd-{u.mod_id}",
+                                        class: "row",
+                                        style: "justify-content: space-between; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-xs); background: rgba(255,255,255,0.02);",
+                                        div {
+                                            div { style: "font-weight: 600; font-size: 13px;", "{u.mod_name}" }
+                                            div { class: "mono", style: "font-size: 11.5px; color: var(--amber);",
+                                                "v{u.current_version} → v{u.latest_version}"
+                                            }
+                                        }
+                                        button {
+                                            class: "btn btn-orange btn-sm",
+                                            onclick: move |_| ctx.open_url_in_browse_tab(page_url.clone()),
+                                            TablerIcon { icon: Icon::World, size: 13 }
+                                            "Open Mod Page"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -2,7 +2,7 @@ use crate::discovery::steam_poster_url;
 use crate::synchronizer::{capture_disk_state, restore_vanilla};
 use crate::ui::dropdown::{Dropdown, DropdownOption};
 use crate::ui::icons::{Icon, TablerIcon};
-use crate::ui::state::{AllGamesTab, AppCtx, NavView, ToastKind};
+use crate::ui::state::{AppCtx, NavView, ToastKind};
 use dioxus::prelude::*;
 use std::process::Command;
 
@@ -283,7 +283,7 @@ pub fn GameSettingsView(mut ctx: AppCtx) -> Element {
                             }
                             let next = ctx.db.read().games.first().map(|x| x.id.clone());
                             ctx.selected_game_id.set(next);
-                            ctx.nav.set(NavView::AllGames(AllGamesTab::Games));
+                            ctx.nav.set(NavView::Home);
                             ctx.save_db();
                             ctx.show_toast(ToastKind::Info, "Removed game from Scuttle (disk files untouched).");
                         },
